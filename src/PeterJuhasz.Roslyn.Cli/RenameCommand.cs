@@ -4,7 +4,6 @@ using System.Text.Json;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.Rename;
 using Microsoft.CodeAnalysis.Text;
 
@@ -14,10 +13,7 @@ internal static class RenameCommand
 {
 	public static Command Create()
 	{
-		var symbolArgument = new Argument<string>("symbol")
-		{
-			Description = "Fully qualified name of the symbol, like 'N.C', 'N.C.M', 'N.C<T>.M(int, string)', or a documentation comment ID like 'M:N.C.M(System.Int32)'. Must identify a single symbol declared in source.",
-		};
+		var symbolArgument = CommandSupport.CreateSymbolArgument("Must identify a single symbol declared in source.");
 		var newNameArgument = new Argument<string>("new-name")
 		{
 			Description = "The new name of the symbol.",
@@ -58,37 +54,31 @@ internal static class RenameCommand
 			formatOption,
 		};
 
-		command.SetAction((parseResult, cancellationToken) => CommandSupport.RunAsync(
-			ct => ExecuteAsync(
-				name: parseResult.GetValue(symbolArgument)!,
-				newName: parseResult.GetValue(newNameArgument)!,
-				projectPath: parseResult.GetValue(projectOption),
-				options: new SymbolRenameOptions(
-					RenameOverloads: parseResult.GetValue(overloadsOption),
-					RenameInStrings: parseResult.GetValue(stringsOption),
-					RenameInComments: parseResult.GetValue(commentsOption),
-					RenameFile: parseResult.GetValue(fileOption)
-				),
-				dryRun: parseResult.GetValue(dryRunOption),
-				format: parseResult.GetValue(formatOption)!,
-				cancellationToken: ct
+		command.SetSolutionAction(projectOption, (parseResult, solution, cancellationToken) => ExecuteAsync(
+			solution: solution,
+			name: parseResult.GetValue(symbolArgument)!,
+			newName: parseResult.GetValue(newNameArgument)!,
+			options: new SymbolRenameOptions(
+				RenameOverloads: parseResult.GetValue(overloadsOption),
+				RenameInStrings: parseResult.GetValue(stringsOption),
+				RenameInComments: parseResult.GetValue(commentsOption),
+				RenameFile: parseResult.GetValue(fileOption)
 			),
-			cancellationToken
+			dryRun: parseResult.GetValue(dryRunOption),
+			format: parseResult.GetValue(formatOption)!,
+			cancellationToken: cancellationToken
 		));
 
 		return command;
 	}
 
-	private static async Task ExecuteAsync(string name, string newName, string? projectPath, SymbolRenameOptions options, bool dryRun, string format, CancellationToken cancellationToken)
+	private static async Task ExecuteAsync(Solution solution, string name, string newName, SymbolRenameOptions options, bool dryRun, string format, CancellationToken cancellationToken)
 	{
 		var identifier = newName.StartsWith('@') ? newName[1..] : newName;
 		if (!SyntaxFacts.IsValidIdentifier(identifier))
 		{
 			throw new CliException($"'{newName}' is not a valid identifier.");
 		}
-
-		using var workspace = MSBuildWorkspace.Create();
-		var solution = await CommandSupport.LoadSolutionAsync(workspace, projectPath, cancellationToken);
 
 		var symbol = SelectSymbol(name, await SymbolResolver.ResolveAsync(solution, name, cancellationToken), options.RenameOverloads);
 		if (symbol.Name == identifier)
@@ -112,8 +102,8 @@ internal static class RenameCommand
 		{
 			var result = new RenameResult(
 				Symbol: CommandSupport.Describe(symbol),
-				NewName: newName,
-				DryRun: dryRun,
+			NewName: newName,
+			DryRun: dryRun,
 				ChangedFiles: changedFiles,
 				RenamedFiles: renamedFiles,
 				ChangedLines: changedLines
@@ -155,7 +145,7 @@ internal static class RenameCommand
 				return first;
 
 			default:
-				throw new CliException($"Symbol '{name}' is ambiguous. Specify the parameter list{(inSource.All(static s => s is IMethodSymbol) ? ", pass --include-overloads," : "")} or use one of these documentation comment IDs:{Environment.NewLine}{String.Join(Environment.NewLine, inSource.Select(static s => "  " + (s.GetDocumentationCommentId() ?? s.ToDisplayString())))}");
+				throw SymbolResolver.Ambiguous(name, inSource, inSource.All(static s => s is IMethodSymbol) ? ", pass --include-overloads" : null);
 		}
 	}
 

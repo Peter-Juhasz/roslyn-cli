@@ -9,8 +9,36 @@ namespace PeterJuhasz.Roslyn.Cli;
 /// </summary>
 internal static class SymbolResolver
 {
+	/// <summary>
+	/// Resolves a single symbol, and fails when there is none, or more than one.
+	/// </summary>
+	public static async Task<ISymbol> ResolveSingleAsync(Solution solution, string name, CancellationToken cancellationToken) =>
+		await ResolveAsync(solution, name, cancellationToken) switch
+		{
+			[] => throw new CliException($"Symbol '{name}' not found."),
+			[var single] => single,
+			var candidates => throw Ambiguous(name, candidates),
+		};
+
+	/// <summary>
+	/// Creates an error which lists the candidates of an ambiguous symbol name.
+	/// </summary>
+	public static CliException Ambiguous(string name, IEnumerable<ISymbol> candidates, string? hint = null) => new(
+		$"Symbol '{name}' is ambiguous. Specify the parameter list{hint}, use a source position (path:line:column), or one of these documentation comment IDs:{Environment.NewLine}"
+		+ String.Join(Environment.NewLine, candidates.Select(static s => $"  {s.GetDocumentationCommentId() ?? s.ToDisplayString()}  (in {s.ContainingAssembly?.Name ?? "?"})"))
+	);
+
+	/// <summary>
+	/// Resolves symbols by source position, documentation comment ID or fully qualified name.
+	/// </summary>
 	public static async Task<IReadOnlyList<ISymbol>> ResolveAsync(Solution solution, string name, CancellationToken cancellationToken)
 	{
+		if (SourcePosition.TryParse(name, out var position))
+		{
+			var match = await PositionResolver.ResolveAsync(solution, position, requireSymbol: true, cancellationToken);
+			return [match.Symbol!];
+		}
+
 		var query = SymbolQuery.Parse(name);
 		var results = new List<ISymbol>();
 		var seen = new HashSet<string>(StringComparer.Ordinal);
