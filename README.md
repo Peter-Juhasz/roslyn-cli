@@ -51,7 +51,7 @@ Commands with a `<symbol>` argument accept any of these:
 - Lines and columns start at 1.
 - Quote names which contain `<`, `>`, `(`, `)`, `` ` `` or spaces, as they have a meaning in shells.
 - Locals and parameters can be addressed only by position.
-- `path:line` works only when the line declares a single symbol, or uses a single one. A method with parameters declares more than one, so `path:line:name` is the safer choice.
+- `path:line` is the type or member declared on the line, which can also be the line of its documentation comment or attributes. On other lines, it is the symbol declared there, or the only one used there. When there are more, like in `int x, y;`, the command fails and lists them with their columns.
 - A name without a parameter list matches all overloads. `find-references`, `describe` and `source` process all of them, other commands fail and list the candidates with their IDs.
 
 ## Common options
@@ -87,7 +87,7 @@ src\PeterJuhasz.Roslyn.Cli\WorkspaceLocator.cs:16-52:     public static string R
 ...
 ```
 
-Ranges include documentation comments and attributes, so the first line is not necessarily the one with the name of the symbol.
+Ranges include documentation comments and attributes. The first line of a range addresses the symbol in other commands, like `roslyn source src/PeterJuhasz.Roslyn.Cli/WorkspaceLocator.cs:16`.
 
 ### source
 

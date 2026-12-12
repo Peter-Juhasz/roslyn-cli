@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.Text;
 
@@ -144,7 +145,24 @@ internal static class PositionResolver
 			return new PositionMatch(Document: document, Model: model, Token: token, Symbol: symbol);
 		}
 
-		// no column: the symbol declared on the line, or the only symbol used on it
+		// no column: the member declared on the line, then any other symbol declared on it, or the only symbol used on it
+		var members = FindDeclarations(root, text, line);
+		if (members is not [])
+		{
+			var symbols = members
+				.Select(m => (m.Name, Symbol: model.GetDeclaredSymbol(m.Node, cancellationToken)))
+				.Where(static m => m.Symbol is not null)
+				.Select(static m => (Token: m.Name, Symbol: Normalize(m.Symbol!)))
+				.ToList();
+
+			return symbols switch
+			{
+				[var member] => new PositionMatch(Document: document, Model: model, Token: member.Token, Symbol: member.Symbol),
+				[] => throw new CliException($"No symbol found on {position}."),
+				_ => throw Ambiguous(position, text, symbols),
+			};
+		}
+
 		var candidates = new List<(SyntaxToken Token, ISymbol Symbol, bool IsDeclaration)>();
 		foreach (var token in lineTokens.Where(static t => t.IsKind(SyntaxKind.IdentifierToken)))
 		{
@@ -162,11 +180,61 @@ internal static class PositionResolver
 			([var declaration], _) => declaration,
 			(_, [var single]) => single,
 			(_, []) => throw new CliException($"No symbol found on {position}."),
-			_ => throw new CliException($"Multiple symbols on {position}, add a column or name, like:{Environment.NewLine}{String.Join(Environment.NewLine, distinct.Select(c => $"  {position.Path}:{position.Line}:{text.Lines.GetLinePosition(c.Token.SpanStart).Character + 1}  {c.Symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)}"))}"),
+			_ => throw Ambiguous(position, text, distinct.Select(static c => (c.Token, c.Symbol))),
 		};
 
 		return new PositionMatch(Document: document, Model: model, Token: chosen.Token, Symbol: chosen.Symbol);
 	}
+
+	private static CliException Ambiguous(SourcePosition position, SourceText text, IEnumerable<(SyntaxToken Token, ISymbol Symbol)> candidates)
+	{
+		var lines = candidates.Select(c =>
+		{
+			var start = text.Lines.GetLinePosition(c.Token.SpanStart);
+			return $"  {position.Path}:{start.Line + 1}:{start.Character + 1}  {c.Symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)}";
+		});
+
+		return new($"Multiple symbols on {position}, add a column or name, like:{Environment.NewLine}{String.Join(Environment.NewLine, lines)}");
+	}
+
+	/// <summary>
+	/// Finds the outermost declarations with a line between their start, including documentation comment and attributes, and their name.
+	/// </summary>
+	private static List<(SyntaxNode Node, SyntaxToken Name)> FindDeclarations(SyntaxNode root, SourceText text, TextLine line)
+	{
+		var declarations = root.DescendantNodes(line.Span)
+			.SelectMany(static n => GetDeclaredNames(n).Select(d => (Declaration: n, d.Node, d.Name)))
+			.Where(d => text.Lines.GetLineFromPosition(CommandSupport.GetDeclarationSpan(d.Declaration).Start).LineNumber <= line.LineNumber
+				&& line.LineNumber <= text.Lines.GetLineFromPosition(d.Name.SpanStart).LineNumber)
+			.ToList();
+
+		return [.. declarations
+			.Where(d => !declarations.Any(o => o.Declaration != d.Declaration && o.Declaration.Span.Contains(d.Declaration.Span)))
+			.Select(static d => (d.Node, d.Name))];
+	}
+
+	/// <summary>
+	/// Gets the nodes which declare the symbols of a declaration, and the tokens which name them. Fields and events can declare more than one.
+	/// </summary>
+	private static IEnumerable<(SyntaxNode Node, SyntaxToken Name)> GetDeclaredNames(SyntaxNode node) => node switch
+	{
+		BaseNamespaceDeclarationSyntax @namespace => [(node, @namespace.NamespaceKeyword)],
+		ExtensionBlockDeclarationSyntax extension => [(node, extension.Keyword)],
+		BaseTypeDeclarationSyntax type => [(node, type.Identifier)],
+		DelegateDeclarationSyntax @delegate => [(node, @delegate.Identifier)],
+		EnumMemberDeclarationSyntax enumMember => [(node, enumMember.Identifier)],
+		BaseFieldDeclarationSyntax field => field.Declaration.Variables.Select(static v => ((SyntaxNode)v, v.Identifier)),
+		MethodDeclarationSyntax method => [(node, method.Identifier)],
+		LocalFunctionStatementSyntax function => [(node, function.Identifier)],
+		ConstructorDeclarationSyntax constructor => [(node, constructor.Identifier)],
+		DestructorDeclarationSyntax finalizer => [(node, finalizer.Identifier)],
+		OperatorDeclarationSyntax @operator => [(node, @operator.OperatorToken)],
+		ConversionOperatorDeclarationSyntax conversion => [(node, conversion.OperatorKeyword)],
+		PropertyDeclarationSyntax property => [(node, property.Identifier)],
+		IndexerDeclarationSyntax indexer => [(node, indexer.ThisKeyword)],
+		EventDeclarationSyntax @event => [(node, @event.Identifier)],
+		_ => [],
+	};
 
 	/// <summary>
 	/// Maps reduced extension methods and constructed generics to their definitions.

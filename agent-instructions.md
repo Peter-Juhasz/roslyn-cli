@@ -1,4 +1,4 @@
-For C# code, prefer the `roslyn` CLI over text search and manual renames. `<symbol>`: `'N.C.M(int)'`, `'M:N.C.M(System.Int32)'`, `path:line:name` or `path:line:column`. All but `outline` accept `-p <sln|csproj>` (default: nearest).
+For C# code, prefer the `roslyn` CLI over text search and manual renames. `<symbol>`: `'N.C.M(int)'`, `'M:N.C.M(System.Int32)'`, `path:line` (of its declaration), `path:line:name` or `path:line:column`. All but `outline` accept `-p <sln|csproj>` (default: nearest).
 
 - `roslyn outline <file|dir>...` – declarations with line ranges
 - `roslyn source <symbol>` – source code
