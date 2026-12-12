@@ -3,7 +3,7 @@
 	<PropertyGroup>
 		<OutputType>Exe</OutputType>
 		<RootNamespace>PeterJuhasz.Roslyn.Cli</RootNamespace>
-		<AssemblyName>roslyn-cli</AssemblyName>
+		<AssemblyName>roslyn</AssemblyName>
 	</PropertyGroup>
 
 	<PropertyGroup>
